@@ -22,6 +22,17 @@ func execute(args []string) error {
 		return keyring.Delete("chito-cli", "default")
 	}
 	if len(args) == 2 && args[0] == "login" && args[1] != "--help" {
+		if isShareURL(args[1]) {
+			c := connection{URL: args[1]}
+			if err := run([]string{"list", "--limit", "1"}, c.URL, "", os.Stdin, io.Discard); err != nil {
+				return err
+			}
+			data, err := json.Marshal(c)
+			if err != nil {
+				return err
+			}
+			return keyring.Set("chito-cli", "default", string(data))
+		}
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			return errors.New("use CHITO_URL and CHITO_API_KEY for non-interactive authentication")
 		}
@@ -40,6 +51,9 @@ func execute(args []string) error {
 			return err
 		}
 		return keyring.Set("chito-cli", "default", string(data))
+	}
+	if len(args) > 0 && args[0] == "--share" {
+		return run(args, "", "", os.Stdin, os.Stdout)
 	}
 	base, key := os.Getenv("CHITO_URL"), os.Getenv("CHITO_API_KEY")
 	// Never reuse a stored token with an environment-supplied URL.

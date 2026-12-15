@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const usage = `chito — CHITO_URL + CHITO_API_KEY
+const usage = `chito — CHITO_URL (+ CHITO_API_KEY) or --share SHARE_URL
   login URL | logout | whoami
   list [--unprocessed] [--limit N] [--offset N] [--fields id,title,brief]
   search QUERY [--limit N] [--offset N] [--fields id,title,brief]
@@ -30,6 +30,7 @@ const usage = `chito — CHITO_URL + CHITO_API_KEY
   update ID --json-file FILE|- [--revision N]  (partial JSON object)
   download ID -o FILE.pdf
   export -o FILE.zip [--ids 1,2]
+Share URLs (https://.../share/<token>) are read-only and need no API key.
 Output: JSON except text/link (plain), multi-add (JSON lines), download/export (file).
 Files are never overwritten. Search: tag:HCI year:2020..2025 is:unread -has:doi.`
 
@@ -46,7 +47,36 @@ func positive(s string) int {
 	}
 	return n
 }
+func parseSharePath(p string) (string, string, bool) {
+	trimmed := strings.TrimRight(p, "/")
+	i := strings.LastIndex(trimmed, "/share/")
+	if i < 0 {
+		return "", "", false
+	}
+	token := trimmed[i+len("/share/"):]
+	if token == "" || strings.Contains(token, "/") {
+		return "", "", false
+	}
+	return trimmed[:i], token, true
+}
+func isShareURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	_, _, ok := parseSharePath(u.Path)
+	return ok
+}
 func run(args []string, base, key string, in io.Reader, out io.Writer) error {
+	if len(args) > 0 && args[0] == "--share" {
+		if len(args) < 3 {
+			return errors.New(usage)
+		}
+		if !isShareURL(args[1]) {
+			return errors.New("expected a share URL ending with /share/<token>")
+		}
+		return run(args[2:], args[1], "", in, out)
+	}
 	if len(args) == 0 || args[0] == "help" || args[len(args)-1] == "--help" {
 		_, err := fmt.Fprintln(out, usage)
 		return err
@@ -236,22 +266,39 @@ func run(args []string, base, key string, in io.Reader, out io.Writer) error {
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !(u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")) {
 		return errors.New("set CHITO_URL to an HTTPS server (HTTP only on localhost)")
 	}
+	sharePrefix, shareToken, shared := parseSharePath(u.Path)
 	if cmd == "link" {
-		u.Path = strings.TrimRight(u.Path, "/") + "/"
+		if shared {
+			u.Path = sharePrefix + "/share/" + shareToken
+		} else {
+			u.Path = strings.TrimRight(u.Path, "/") + "/"
+		}
 		u.RawQuery = q.Encode()
 		_, err = fmt.Fprintln(out, u.String())
 		return err
 	}
-	if key == "" {
-		return errors.New("set CHITO_API_KEY")
+	if shared {
+		if cmd == "whoami" {
+			return errors.New("share link is read-only (no account session)")
+		}
+		if method != "GET" {
+			return errors.New("share link is read-only")
+		}
+		u.Path = sharePrefix + "/api/v1/share/" + shareToken + path
+	} else {
+		if key == "" {
+			return errors.New("set CHITO_API_KEY")
+		}
+		u.Path = strings.TrimRight(u.Path, "/") + "/api/v1" + path
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/api/v1" + path
 	u.RawQuery = q.Encode()
 	req, err := http.NewRequest(method, u.String(), body)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	if !shared {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	if revision != "" {
 		req.Header.Set("If-Match", revision)
 	}
