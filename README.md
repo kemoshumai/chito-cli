@@ -27,6 +27,16 @@ Login prompts for the token without echo, validates it and stores one connection
 
 Headless agents can provide both `CHITO_URL` and `CHITO_API_KEY` as environment variables instead. If either is present, the keyring is not consulted. Never put the secret into command arguments, prompts or the repository. HTTPS is required except on loopback. Redirects are rejected.
 
+### Share URLs (read-only)
+
+You can also point `chito` at a share link (`https://papers.example.org/share/<token>`) without an API key. Read-only commands (`list`, `search`, `show`, `text`, `grep`, `link`, `tags`, `download`, `export`) work; write commands and `whoami` are rejected:
+
+```sh
+chito --share https://papers.example.org/share/<token> list --limit 10
+chito login https://papers.example.org/share/<token>
+CHITO_URL=https://papers.example.org/share/<token> chito search 'HCI'
+```
+
 ## Commands
 
 ```sh
